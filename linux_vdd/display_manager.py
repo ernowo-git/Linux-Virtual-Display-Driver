@@ -468,6 +468,23 @@ def check_xrandr_available() -> bool:
         return False
 
 
+def detect_compositor() -> str:
+    """Return 'hyprland' or 'x11'."""
+    from . import hyprland_backend as hypr
+
+    if hypr.detect_hyprland():
+        return "hyprland"
+    return "x11"
+
+
+def backend_available() -> bool:
+    from . import hyprland_backend as hypr
+
+    if detect_compositor() == "hyprland":
+        return hypr.check_hyprctl_available()
+    return check_xrandr_available()
+
+
 # ---------------------------------------------------------------------------
 # xrandr output parsing
 # ---------------------------------------------------------------------------
@@ -637,13 +654,29 @@ class DisplayManager:
 
     def __init__(self):
         self.gpu_vendor = detect_gpu_vendor()
+        self.backend = detect_compositor()
         self.managed_displays: list[VirtualDisplay] = []
         self._provider_map: dict[str, str] = {}
         self._load_state()
-        try:
-            self._provider_map = _parse_provider_map()
-        except Exception:
-            pass
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            hypr.sync_state(self)
+        else:
+            try:
+                self._provider_map = _parse_provider_map()
+            except Exception:
+                pass
+
+    def is_hyprland(self) -> bool:
+        return self.backend == "hyprland"
+
+    def backend_available(self) -> bool:
+        from . import hyprland_backend as hypr
+
+        if self.is_hyprland():
+            return hypr.check_hyprctl_available()
+        return check_xrandr_available()
 
     # -- State persistence --
 
@@ -659,6 +692,12 @@ class DisplayManager:
         self._adopt_untracked_virtual_displays()
 
     def _verify_state(self):
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            hypr.sync_state(self)
+            return
+
         try:
             outputs = parse_xrandr()
         except (FileNotFoundError, subprocess.CalledProcessError):
@@ -676,11 +715,13 @@ class DisplayManager:
                 vd.active = False
 
     def _adopt_untracked_virtual_displays(self):
-        """Detect active virtual displays from NVIDIA config not tracked by the app.
+        """Detect active virtual displays not tracked by the app."""
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
 
-        If the xorg.conf lists virtual outputs that are currently active but
-        not in our managed_displays list, adopt them so they show in the GUI.
-        """
+            hypr.adopt_untracked(self)
+            return
+
         if not _nvidia_conf_exists():
             return
 
@@ -783,11 +824,11 @@ class DisplayManager:
     # -- NVIDIA setup --
 
     def is_nvidia(self) -> bool:
-        return self.gpu_vendor == "nvidia"
+        return self.gpu_vendor == "nvidia" and not self.is_hyprland()
 
     def nvidia_needs_setup(self) -> bool:
         """Check if NVIDIA xorg.conf setup is needed."""
-        if not self.is_nvidia():
+        if self.is_hyprland() or not self.gpu_vendor == "nvidia":
             return False
         return not _nvidia_conf_exists()
 
@@ -940,10 +981,17 @@ class DisplayManager:
     # -- Output queries --
 
     def get_outputs(self) -> list[Output]:
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            return hypr.get_physical_outputs() + hypr.get_vdd_outputs()
         return parse_xrandr()
 
     def get_available_outputs(self) -> list[Output]:
         """Get outputs that can host a new virtual display."""
+        if self.is_hyprland():
+            return []
+
         outputs = parse_xrandr()
         managed_names = {vd.output for vd in self.managed_displays}
         available = []
@@ -963,9 +1011,20 @@ class DisplayManager:
         return available
 
     def get_active_outputs(self) -> list[Output]:
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            return hypr.get_physical_outputs() + [
+                o for o in hypr.get_vdd_outputs() if o.active
+            ]
         return [o for o in parse_xrandr() if o.active]
 
     def get_primary_output(self) -> Optional[Output]:
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            return hypr.get_primary_output()
+
         result = _xrandr()
         for line in result.stdout.splitlines():
             if "primary" in line and "connected" in line:
@@ -984,6 +1043,21 @@ class DisplayManager:
                        relative_to: Optional[str] = None,
                        reduced_blanking: bool = False) -> VirtualDisplay:
         """Create a new virtual display."""
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            vd = hypr.create_display(
+                self,
+                width=width,
+                height=height,
+                refresh=refresh,
+                output=output,
+                position=position,
+                relative_to=relative_to,
+            )
+            self.managed_displays.append(vd)
+            self._save_state()
+            return vd
 
         # NVIDIA pre-check
         if self.is_nvidia() and self.nvidia_needs_setup():
@@ -1081,6 +1155,13 @@ class DisplayManager:
         if vd.active:
             return
 
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            hypr.enable_display(vd, position=position, relative_to=relative_to)
+            self._save_state()
+            return
+
         # Check if the output already has a matching built-in mode
         outputs = parse_xrandr()
         out = None
@@ -1148,6 +1229,21 @@ class DisplayManager:
 
         Disables the current config and re-enables with new parameters.
         """
+        if self.is_hyprland():
+            was_active = vd.active
+            vd.width = width
+            vd.height = height
+            vd.refresh = refresh
+            vd.mode_name = f"{width}x{height}@{int(refresh) if refresh == int(refresh) else refresh}"
+            if was_active:
+                from . import hyprland_backend as hypr
+
+                hypr.enable_display(vd, position=position, relative_to=relative_to)
+            else:
+                vd.active = False
+            self._save_state()
+            return
+
         was_active = vd.active
 
         # Turn off if active
@@ -1174,6 +1270,13 @@ class DisplayManager:
         if not vd.active:
             return
 
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            hypr.disable_display(vd)
+            self._save_state()
+            return
+
         try:
             _xrandr("--output", vd.output, "--off")
         except subprocess.CalledProcessError as e:
@@ -1184,6 +1287,15 @@ class DisplayManager:
 
     def remove_display(self, vd: VirtualDisplay):
         """Remove a virtual display and update NVIDIA config to drop the output."""
+        if self.is_hyprland():
+            from . import hyprland_backend as hypr
+
+            hypr.remove_display(vd)
+            if vd in self.managed_displays:
+                self.managed_displays.remove(vd)
+            self._save_state()
+            return
+
         # Turn off the output
         try:
             _xrandr("--output", vd.output, "--off")
@@ -1246,11 +1358,14 @@ class DisplayManager:
                 pass
 
     def remove_all(self):
+        errors: list[str] = []
         for vd in list(self.managed_displays):
             try:
                 self.remove_display(vd)
-            except RuntimeError:
-                pass
+            except RuntimeError as e:
+                errors.append(str(e))
+        if errors:
+            raise RuntimeError("\n".join(errors))
 
     def refresh(self):
         self._verify_state()

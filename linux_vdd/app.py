@@ -11,7 +11,7 @@ from gi.repository import Gtk, Gdk
 from . import __version__, __app_id__, __app_name__
 from .display_manager import (
     DisplayManager, VirtualDisplay,
-    detect_display_server, check_xrandr_available,
+    detect_display_server, backend_available,
 )
 from .dialogs import AddDisplayDialog, EditDisplayDialog, NvidiaSetupDialog
 
@@ -202,7 +202,7 @@ class MainWindow(Gtk.Window):
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
         header.set_title(__app_name__)
-        header.set_subtitle("Linux")
+        header.set_subtitle("Hyprland" if manager.is_hyprland() else "Linux")
         self.set_titlebar(header)
 
         add_btn = Gtk.Button.new_from_icon_name(
@@ -365,7 +365,6 @@ class MainWindow(Gtk.Window):
         self._update_nvidia_bar()
 
     def _update_status(self):
-        server = detect_display_server()
         gpu = self.manager.gpu_vendor.upper()
         n_managed = len(self.manager.managed_displays)
         try:
@@ -373,9 +372,15 @@ class MainWindow(Gtk.Window):
         except Exception:
             n_available = 0
 
-        parts = [f"GPU: {gpu}", f"Session: {server.upper()}"]
+        if self.manager.is_hyprland():
+            parts = [f"GPU: {gpu}", "Compositor: HYPRAND"]
+        else:
+            server = detect_display_server()
+            parts = [f"GPU: {gpu}", f"Session: {server.upper()}"]
+
         parts.append(f"Virtual: {n_managed}")
-        parts.append(f"Available: {n_available}")
+        if not self.manager.is_hyprland():
+            parts.append(f"Available: {n_available}")
 
         if self.manager.is_nvidia():
             parts.append(f"NVIDIA: {self.manager.nvidia_setup_status()}")
@@ -385,15 +390,23 @@ class MainWindow(Gtk.Window):
     # -- Add display --
 
     def _on_add_clicked(self, _btn):
-        if not check_xrandr_available():
-            self._show_error(
-                "xrandr not found",
-                "xrandr is required but was not found.\n\n"
-                "Install it with your package manager:\n"
-                "  sudo apt install x11-xserver-utils\n"
-                "  sudo pacman -S xorg-xrandr\n"
-                "  sudo dnf install xrandr"
-            )
+        if not self.manager.backend_available():
+            if self.manager.is_hyprland():
+                self._show_error(
+                    "hyprctl not found",
+                    "hyprctl is required for Hyprland but was not found.\n\n"
+                    "It is included with Hyprland — make sure you are running "
+                    "this app inside an active Hyprland session."
+                )
+            else:
+                self._show_error(
+                    "xrandr not found",
+                    "xrandr is required but was not found.\n\n"
+                    "Install it with your package manager:\n"
+                    "  sudo apt install x11-xserver-utils\n"
+                    "  sudo pacman -S xorg-xrandr\n"
+                    "  sudo dnf install xrandr"
+                )
             return
 
         # NVIDIA: check if setup is needed
@@ -487,7 +500,7 @@ class MainWindow(Gtk.Window):
                 text=f"Remove {vd.output}?",
             )
             dialog.format_secondary_text(
-                f"This will disable the virtual display at "
+                f"This will permanently remove the virtual display at "
                 f"{vd.width}x{vd.height} @ {vd.refresh:.0f}Hz."
             )
             dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
@@ -622,8 +635,11 @@ class MainWindow(Gtk.Window):
         response = dialog.run()
         dialog.destroy()
         if response == Gtk.ResponseType.OK:
-            self.manager.remove_all()
-            self._refresh_list()
+            try:
+                self.manager.remove_all()
+                self._refresh_list()
+            except RuntimeError as e:
+                self._show_error("Error removing displays", str(e))
 
     def _on_about(self):
         about = Gtk.AboutDialog(
@@ -632,7 +648,7 @@ class MainWindow(Gtk.Window):
             version=__version__,
             comments=(
                 "Create and manage virtual displays on Linux.\n"
-                "Supports NVIDIA, AMD, and Intel GPUs.\n"
+                "Supports X11 (xrandr) and Hyprland (headless outputs).\n"
                 "Works with VR, OBS, Sunshine, and desktop sharing."
             ),
             website="https://github.com/VirtualDrivers/Linux-Virtual-Display-Driver",

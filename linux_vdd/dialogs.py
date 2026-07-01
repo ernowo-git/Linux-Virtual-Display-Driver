@@ -161,6 +161,7 @@ class AddDisplayDialog(Gtk.Dialog):
             destroy_with_parent=True,
         )
         self.manager = manager
+        self.is_hyprland = manager.is_hyprland()
         self.set_default_size(420, -1)
         self.set_resizable(False)
 
@@ -223,12 +224,23 @@ class AddDisplayDialog(Gtk.Dialog):
         self.custom_refresh_box.set_no_show_all(True)
         content.pack_start(self.custom_refresh_box, False, False, 0)
 
-        # --- Output ---
-        content.pack_start(self._make_section_label("Output"), False, False, 4)
+        # --- Output (X11 only) ---
+        if not self.is_hyprland:
+            content.pack_start(self._make_section_label("Output"), False, False, 4)
 
-        self.output_combo = Gtk.ComboBoxText()
-        self._populate_outputs()
-        content.pack_start(self.output_combo, False, False, 0)
+            self.output_combo = Gtk.ComboBoxText()
+            self._populate_outputs()
+            content.pack_start(self.output_combo, False, False, 0)
+        else:
+            self.output_combo = None
+            note = Gtk.Label()
+            note.set_markup(
+                "<small>A new headless output (<tt>vdd-N</tt>) will be created "
+                "automatically.</small>"
+            )
+            note.set_halign(Gtk.Align.START)
+            note.get_style_context().add_class("dim-label")
+            content.pack_start(note, False, False, 0)
 
         # --- Position ---
         content.pack_start(self._make_section_label("Position"), False, False, 4)
@@ -245,12 +257,16 @@ class AddDisplayDialog(Gtk.Dialog):
         pos_box.pack_start(self.relative_combo, True, True, 0)
         content.pack_start(pos_box, False, False, 0)
 
-        # --- Reduced blanking ---
+        # --- Reduced blanking (X11 only) ---
         self.reduced_check = Gtk.CheckButton(label="Reduced blanking (lower bandwidth)")
         self.reduced_check.set_tooltip_text(
             "Use CVT reduced blanking timings. Recommended for high refresh rates."
         )
-        content.pack_start(self.reduced_check, False, False, 8)
+        if not self.is_hyprland:
+            content.pack_start(self.reduced_check, False, False, 8)
+        else:
+            self.reduced_check.set_active(False)
+            self.reduced_check.set_no_show_all(True)
 
         content.show_all()
 
@@ -320,9 +336,9 @@ class AddDisplayDialog(Gtk.Dialog):
         else:
             refresh = float(REFRESH_PRESETS[refresh_idx])
 
-        out_idx = self.output_combo.get_active()
+        out_idx = self.output_combo.get_active() if self.output_combo else 0
         available = self.manager.get_available_outputs()
-        if out_idx <= 0 or not available:
+        if self.is_hyprland or out_idx <= 0 or not available:
             output = None
         else:
             output = available[out_idx - 1].name
@@ -357,6 +373,7 @@ class EditDisplayDialog(Gtk.Dialog):
         )
         self.manager = manager
         self.vd = vd
+        self.is_hyprland = manager.is_hyprland()
         self.set_default_size(420, -1)
         self.set_resizable(False)
 
@@ -463,9 +480,13 @@ class EditDisplayDialog(Gtk.Dialog):
         pos_box.pack_start(self.relative_combo, True, True, 0)
         content.pack_start(pos_box, False, False, 0)
 
-        # --- Reduced blanking ---
+        # --- Reduced blanking (X11 only) ---
         self.reduced_check = Gtk.CheckButton(label="Reduced blanking (lower bandwidth)")
-        content.pack_start(self.reduced_check, False, False, 8)
+        if not self.is_hyprland:
+            content.pack_start(self.reduced_check, False, False, 8)
+        else:
+            self.reduced_check.set_active(False)
+            self.reduced_check.set_no_show_all(True)
 
         content.show_all()
 

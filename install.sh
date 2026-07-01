@@ -54,16 +54,18 @@ if ! python3 -c "import gi; gi.require_version('Gtk','3.0'); from gi.repository 
     fi
 fi
 
-# xrandr
+# xrandr (X11 only — not needed on Hyprland)
 if ! command -v xrandr &>/dev/null; then
-    if command -v apt-get &>/dev/null; then
-        MISSING+=(x11-xserver-utils)
-    elif command -v pacman &>/dev/null; then
-        MISSING+=(xorg-xrandr)
-    elif command -v dnf &>/dev/null; then
-        MISSING+=(xrandr)
-    elif command -v zypper &>/dev/null; then
-        MISSING+=(xrandr)
+    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+        if command -v apt-get &>/dev/null; then
+            MISSING+=(x11-xserver-utils)
+        elif command -v pacman &>/dev/null; then
+            MISSING+=(xorg-xrandr)
+        elif command -v dnf &>/dev/null; then
+            MISSING+=(xrandr)
+        elif command -v zypper &>/dev/null; then
+            MISSING+=(xrandr)
+        fi
     fi
 fi
 

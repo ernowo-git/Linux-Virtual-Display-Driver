@@ -23,13 +23,26 @@ Part of the [VirtualDrivers](https://github.com/VirtualDrivers) project.
 
 ## GPU Support
 
-| GPU | Method | Setup Required |
-|-----|--------|----------------|
-| **AMD** | xrandr (direct) | None — works out of the box |
-| **Intel** | xrandr (direct) | None — works out of the box |
-| **NVIDIA** | xorg.conf + xrandr | One-time setup + session restart |
+| GPU | X11 Method | Hyprland Method | Setup Required |
+|-----|------------|-----------------|----------------|
+| **AMD** | xrandr (direct) | hyprctl headless | None |
+| **Intel** | xrandr (direct) | hyprctl headless | None |
+| **NVIDIA** | xorg.conf + xrandr | hyprctl headless | X11: one-time setup + session restart |
 
-### NVIDIA
+### Hyprland (Wayland)
+
+On Hyprland, virtual displays are created as **headless outputs** via `hyprctl`:
+
+1. Launch the app inside your Hyprland session
+2. Click **+** to add a virtual display — a `vdd-N` headless monitor is created automatically
+3. Choose resolution, refresh rate, and position relative to your physical monitors
+4. Active displays are restored when you reopen the app after a Hyprland restart
+
+Requires **Hyprland 0.55+** for full resolution/refresh control (`hl.monitor` via `hyprctl eval`). Older versions default to 1920×1080.
+
+Works with **Sunshine**, **OBS**, and other tools that capture individual Hyprland outputs.
+
+### NVIDIA (X11 only)
 
 NVIDIA's proprietary driver does not allow adding modes to disconnected outputs at runtime. The app handles this automatically:
 
@@ -49,10 +62,10 @@ These work immediately with no setup. The app uses standard xrandr to create mod
 
 ## Requirements
 
-- **Linux** with **X11** (Xorg)
+- **Linux** with **X11** (Xorg) or **Hyprland** (Wayland)
 - **Python 3.8+**
 - **PyGObject** (GTK3 bindings)
-- **xrandr**
+- **xrandr** (X11 sessions) or **hyprctl** (Hyprland — included with Hyprland)
 
 Most desktop Linux distributions already have these installed.
 
@@ -82,6 +95,8 @@ sudo ./uninstall.sh
 
 ## How It Works
 
+### X11
+
 The app uses **xrandr** to:
 
 1. **Generate a CVT modeline** for your chosen resolution and refresh rate (pure Python — no dependency on the `cvt` binary)
@@ -90,6 +105,16 @@ The app uses **xrandr** to:
 4. **Enable the output** with positioning (`xrandr --output ... --mode ...`)
 
 Virtual displays are created on **disconnected outputs** — most GPU drivers expose one or more of these (e.g., `VIRTUAL1`, `DP-2`, `HDMI-2`).
+
+### Hyprland
+
+On Hyprland, the app uses **hyprctl** to:
+
+1. **Create a headless output** (`hyprctl output create headless vdd-N`)
+2. **Configure resolution and position** via `hl.monitor` (`hyprctl eval`)
+3. **Disable or remove** outputs when no longer needed
+
+Headless outputs are session-scoped; the app restores active displays from `~/.config/linux-vdd/displays.json` on launch.
 
 ## Troubleshooting
 
@@ -125,8 +150,9 @@ NVIDIA xorg configuration is stored in `/etc/X11/xorg.conf.d/99-linux-vdd.conf`.
 ```
 linux_vdd/
   __init__.py          # Package metadata
-  modeline.py          # CVT modeline calculator
-  display_manager.py   # GPU detection, xrandr backend, NVIDIA setup
+  modeline.py          # CVT modeline calculator (X11)
+  display_manager.py   # GPU detection, backend routing, config persistence
+  hyprland_backend.py  # Hyprland headless output backend
   dialogs.py           # Add Display + NVIDIA Setup dialogs
   app.py               # GTK3 Application, main window, CSS
 vdd.py                 # Entry point
